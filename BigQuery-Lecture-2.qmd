@@ -9,12 +9,14 @@ format:
   html:
     theme: cosmo
     toc: true
-    toc-depth: 3
+    toc-location: left
+    toc-title: "Query Navigation"
+    toc-depth: 2
+    toc-expand: 2
     number-sections: true
     code-fold: false
     code-line-numbers: true
     embed-resources: true
-
 editor: visual
 
 execute:
