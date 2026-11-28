@@ -1,0 +1,456 @@
+---
+title: "BigQuery SQL Lecture 2"
+subtitle: "Intermediate and Advanced BigQuery for GA4"
+author: "Timothy Arana"
+institute: "IBM 6500, Cal Poly Pomona"
+date: today
+
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: false
+    code-line-numbers: true
+    embed-resources: true
+
+editor: visual
+
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Introduction
+
+This report documents ten SQL queries completed in Google BigQuery using Google's public GA4 e-commerce sample dataset.
+
+The purpose of this assignment is to explore intermediate and advanced SQL techniques and understand how they support digital marketing analytics.
+
+Each section includes the SQL query, an explanation of its purpose, and a screenshot of the results obtained in BigQuery.
+
+## Data Source
+
+**Dataset:** Google Analytics 4 Obfuscated Sample E-Commerce Data
+
+**Platform:** Google BigQuery
+
+**Source Table:** `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+
+The dataset contains website interaction events, including page views, purchases, and shopping cart activities.
+
+The queries demonstrate Common Table Expressions (CTEs), arrays and UNNEST, aggregation functions, joins, window functions, and approximate counting.
+
+## Learning Objectives
+
+Through this assignment, I practiced:
+
+- Organizing complex queries using CTEs.
+- Extracting nested GA4 event parameters and product information.
+- Aggregating customer interactions and shopping cart activity.
+- Combining datasets using joins.
+- Analyzing event rankings and trends using window functions.
+- Estimating unique users with approximate aggregation functions.
+
+# SQL Queries and Results
+
+## Query 1: CTEs (WITH)
+
+**Purpose:** Calculate the total number of users and new users during November 2020.
+
+```sql
+-- Query 1: CTEs (WITH)
+
+WITH UserInfo AS (
+  SELECT
+    user_pseudo_id,
+    MAX(IF(event_name IN ('first_visit', 'first_open'), 1, 0)) AS is_new_user
+  FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+  WHERE _TABLE_SUFFIX BETWEEN '20201101' AND '20201130'
+  GROUP BY user_pseudo_id
+)
+SELECT
+  COUNT(*) AS total_users,
+  SUM(is_new_user) AS new_users
+FROM UserInfo;
+```
+
+**Explanation:**
+
+A Common Table Expression (CTE) creates a temporary named result called `UserInfo`.
+
+The query identifies users who triggered a `first_visit` or `first_open` event during November 2020.
+
+It then calculates the total number of users and the number classified as new users.
+
+**Query Results:**
+
+![Query 1 Results](images/query-01.png)
+
+## Query 2: UNNEST Page Location
+
+**Purpose:** Extract page URLs from nested GA4 event parameters.
+
+```sql
+-- Query 2: UNNEST Page Location
+
+SELECT
+  TIMESTAMP_MICROS(event_timestamp) AS event_time,
+  (
+    SELECT value.string_value
+    FROM UNNEST(event_params)
+    WHERE key = 'page_location'
+    LIMIT 1
+  ) AS page_location
+FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+WHERE event_name = 'page_view'
+  AND _TABLE_SUFFIX BETWEEN '20201201' AND '20201202'
+LIMIT 50;
+```
+
+**Explanation:**
+
+GA4 stores additional event information inside the `event_params` array.
+
+The `UNNEST()` function allows the query to access these nested parameters.
+
+This query extracts the `page_location` parameter for page-view events and converts the event timestamp into a readable format.
+
+**Query Results:**
+
+![Query 2 Results](images/query-02.png)
+
+## Query 3: UNNEST Item-Level Analysis
+
+**Purpose:** Examine purchased products by date and item name.
+
+```sql
+-- Query 3: UNNEST Item-Level Analysis
+
+SELECT
+  event_date,
+  item.item_name,
+  COUNT(*) AS item_rows
+FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*` e,
+UNNEST(e.items) AS item
+WHERE e.event_name = 'purchase'
+  AND _TABLE_SUFFIX BETWEEN '20201201' AND '20201231'
+GROUP BY event_date, item.item_name
+ORDER BY item_rows DESC
+LIMIT 20;
+```
+
+**Explanation:**
+
+The `UNNEST()` function expands the nested `items` array into individual product rows.
+
+The query groups purchased items by date and product name, then counts how often each product appears.
+
+This helps marketers examine product-level purchase activity.
+
+**Query Results:**
+
+![Query 3 Results](images/query-03.png)
+
+## Query 4: STRING_AGG
+
+**Purpose:** Combine distinct GA4 event names into one text field for each day.
+
+```sql
+-- Query 4: STRING_AGG
+
+SELECT
+  event_date,
+  STRING_AGG(DISTINCT event_name, ', ' ORDER BY event_name) AS events_seen
+FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+WHERE _TABLE_SUFFIX BETWEEN '20201201' AND '20201203'
+GROUP BY event_date
+ORDER BY event_date;
+```
+
+**Explanation:**
+
+The `STRING_AGG()` function combines multiple event names into a single comma-separated list.
+
+Using `DISTINCT` ensures that each event type appears only once per day.
+
+This provides a compact summary of the different website interactions recorded each day.
+
+**Query Results:**
+
+![Query 4 Results](images/query-04.png)
+
+## Query 5: ARRAY_AGG (Cart Items)
+
+**Purpose:** Create a list of products each user added to their shopping cart during December 2020.
+
+```sql
+-- Query 5: ARRAY_AGG (Use Case 1)
+
+SELECT
+  user_pseudo_id,
+  ARRAY_AGG(item.item_name) AS items_added_to_cart
+FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`,
+UNNEST(items) AS item
+WHERE event_name = 'add_to_cart'
+  AND _TABLE_SUFFIX BETWEEN '20201201' AND '20201231'
+GROUP BY user_pseudo_id
+ORDER BY user_pseudo_id
+LIMIT 10;
+```
+
+**Explanation:**
+
+The `ARRAY_AGG()` function combines multiple product names into an array for each user.
+
+The query first expands the nested product information using `UNNEST()`.
+
+It then groups the results by user ID to summarize the products associated with their add-to-cart activity.
+
+This can help marketers understand shopping cart behavior.
+
+**Query Results:**
+
+![Query 5 Results](images/query-05.png)
+
+## Query 6: ARRAY_AGG (Session-Level Cart Summary)
+
+**Purpose:** Create a detailed shopping cart summary for each user session.
+
+```sql
+-- Query 6: ARRAY_AGG (Use Case 2)
+
+WITH add_to_cart AS (
+  SELECT
+    user_pseudo_id,
+    (
+      SELECT value.int_value
+      FROM UNNEST(event_params)
+      WHERE key = 'ga_session_id'
+    ) AS session_id,
+    TIMESTAMP_MICROS(event_timestamp) AS event_timestamp,
+    i.item_id,
+    i.item_name,
+    i.quantity,
+    i.price
+  FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`,
+  UNNEST(items) AS i
+  WHERE event_name = 'add_to_cart'
+    AND _TABLE_SUFFIX BETWEEN '20210101' AND '20211231'
+)
+SELECT
+  user_pseudo_id,
+  session_id,
+  COUNT(*) AS total_add_to_cart_events,
+  ARRAY_AGG(
+    STRUCT(item_id, item_name, quantity, price, event_timestamp)
+    ORDER BY quantity DESC, event_timestamp ASC
+    LIMIT 10
+  ) AS cart_items
+FROM add_to_cart
+WHERE session_id IS NOT NULL
+GROUP BY user_pseudo_id, session_id;
+```
+
+**Explanation:**
+
+This query uses a CTE to extract shopping cart activity and session identifiers from GA4 data.
+
+`ARRAY_AGG()` combines product information into an array for each user session, including item names, quantities, prices, and timestamps.
+
+This helps marketers examine shopping cart activity at the session level.
+
+**Query Results:**
+
+![Query 6 Results](images/query-06.png)
+
+## Query 7: LEFT JOIN (Daily Users and Purchases)
+
+**Purpose:** Combine daily user counts and purchase counts to examine purchasing activity.
+
+```sql
+-- Query 7: LEFT JOIN
+
+WITH daily_users AS (
+  SELECT
+    event_date,
+    COUNT(DISTINCT user_pseudo_id) AS users
+  FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+  WHERE _TABLE_SUFFIX BETWEEN '20201201' AND '20201231'
+  GROUP BY event_date
+),
+daily_purchases AS (
+  SELECT
+    event_date,
+    COUNT(DISTINCT
+      (SELECT value.string_value
+       FROM UNNEST(event_params)
+       WHERE key = 'transaction_id')
+    ) AS purchases
+  FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+  WHERE event_name = 'purchase'
+    AND _TABLE_SUFFIX BETWEEN '20201201' AND '20201231'
+  GROUP BY event_date
+)
+SELECT
+  u.event_date,
+  u.users,
+  IFNULL(p.purchases, 0) AS purchases,
+  ROUND(
+    IFNULL(p.purchases, 0) / NULLIF(u.users, 0) * 100, 2
+  ) AS conversion_rate_pct
+FROM daily_users u
+LEFT JOIN daily_purchases p
+  ON u.event_date = p.event_date
+ORDER BY u.event_date;
+```
+
+**Explanation:**
+
+Two CTEs calculate daily unique users and distinct purchase transactions.
+
+A `LEFT JOIN` combines the results by date while retaining days without recorded purchases.
+
+`IFNULL()` replaces missing purchase counts with zero, while `NULLIF()` prevents division by zero.
+
+The calculated percentage represents **purchase transactions per 100 daily users**, rather than the exact percentage of users who purchased.
+
+**Query Results:**
+
+![Query 7 Results](images/query-07.png)
+
+## Query 8: RANK and QUALIFY
+
+**Purpose:** Identify the highest-ranked GA4 event types for each day.
+
+```sql
+-- Query 8: RANK + QUALIFY
+
+WITH daily_event_counts AS (
+  SELECT
+    event_date,
+    event_name,
+    COUNT(*) AS events
+  FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+  WHERE _TABLE_SUFFIX BETWEEN '20201201' AND '20201207'
+  GROUP BY event_date, event_name
+)
+SELECT
+  event_date,
+  event_name,
+  events,
+  RANK() OVER (
+    PARTITION BY event_date
+    ORDER BY events DESC
+  ) AS rnk
+FROM daily_event_counts
+QUALIFY rnk <= 3
+ORDER BY event_date, rnk;
+```
+
+**Explanation:**
+
+The CTE counts how frequently each event type occurs per day.
+
+`RANK()` ranks event types within each date according to their frequency.
+
+`QUALIFY` retains event types ranked in the top three for each day. Ties may result in more than three rows.
+
+This helps marketers identify the most common website interactions.
+
+**Query Results:**
+
+![Query 8 Results](images/query-08.png)
+
+## Query 9: Rolling 7-Day Average
+
+**Purpose:** Calculate a rolling average of daily purchase events during December 2020.
+
+```sql
+-- Query 9: Rolling 7-Day Average
+
+WITH daily_purchases AS (
+  SELECT
+    PARSE_DATE('%Y%m%d', event_date) AS dt,
+    COUNT(*) AS purchases
+  FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+  WHERE event_name = 'purchase'
+    AND _TABLE_SUFFIX BETWEEN '20201201' AND '20201231'
+  GROUP BY dt
+)
+SELECT
+  dt,
+  purchases,
+  AVG(purchases) OVER (
+    ORDER BY dt
+    ROWS BETWEEN 6 PRECEDING AND CURRENT ROW
+  ) AS purchases_7d_avg
+FROM daily_purchases
+ORDER BY dt;
+```
+
+**Explanation:**
+
+The query counts purchase events by date and uses a window function to calculate a rolling average.
+
+`ROWS BETWEEN 6 PRECEDING AND CURRENT ROW` averages the current row and up to six preceding rows.
+
+This helps smooth daily fluctuations and identify purchasing trends.
+
+Dates without purchase events are not included in the calculation unless a complete date series is added.
+
+**Query Results:**
+
+![Query 9 Results](images/query-09.png)
+
+## Query 10: APPROX_COUNT_DISTINCT
+
+**Purpose:** Estimate the number of unique users associated with each GA4 event type.
+
+```sql
+-- Query 10: APPROX_COUNT_DISTINCT
+
+SELECT
+  event_name,
+  APPROX_COUNT_DISTINCT(user_pseudo_id) AS approx_users
+FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+WHERE _TABLE_SUFFIX BETWEEN '20201201' AND '20201231'
+GROUP BY event_name
+ORDER BY approx_users DESC
+LIMIT 15;
+```
+
+**Explanation:**
+
+`APPROX_COUNT_DISTINCT()` estimates the number of unique users associated with each event type.
+
+Unlike an exact distinct count, this function uses an approximation that can be more efficient for large datasets.
+
+The results identify event types associated with the largest estimated numbers of users.
+
+**Query Results:**
+
+![Query 10 Results](images/query-10.png)
+
+# Conclusion
+
+This assignment helped me develop a better understanding of intermediate and advanced SQL techniques for analyzing Google Analytics 4 data.
+
+I practiced using Common Table Expressions, `UNNEST`, aggregation functions, joins, window functions, and approximate counting.
+
+One important lesson was understanding how GA4 stores nested information and how SQL can transform that information into useful marketing insights.
+
+These techniques can help marketers analyze customer engagement, purchasing behavior, and website performance.
+
+# Appendix
+
+## GitHub Pages
+
+[View My BigQuery SQL Lecture 2 Report](https://tarana7.github.io/bigquery-lecture-2/)
+
+## GitHub Repository
+
+[View My BigQuery Lecture 2 Repository](https://github.com/tarana7/bigquery-lecture-2)
+
